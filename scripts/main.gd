@@ -18,6 +18,8 @@ var bounds := Rect2()
 var start_best := 0
 var start_earned := 0
 var ripples := []
+var camera_scale := 1.0
+var menu_stroke := {}
 
 
 func _ready():
@@ -63,10 +65,14 @@ func _back():
 			_action("pause")
 		"paused":
 			_action("resume")
-		"options", "blades", "modes", "themes", "journal":
+		"options", "blades", "modes", "themes", "journal", "sanctuary":
 			_action("back")
-		"over":
+		"party_setup", "social", "over":
 			_action("home")
+		"replay":
+			_action("results")
+		"choice":
+			_action("pause")
 		"home":
 			get_tree().quit()
 
@@ -82,11 +88,24 @@ func _cancel():
 func _action(id):
 	_cancel()
 	buttons.clear()
-	if id in MODES:
+	var previous_screen := screen
+	if id in MODES and screen != "journal":
 		mode = id
-		id = "play"
+		id = "party_setup" if mode == "party" else "play"
+	if id.begins_with("soc_"):
+		social.action(self, id)
+	elif id.begins_with("san_"):
+		sanctuary.action(self, id)
+	elif id.begins_with("pick") and screen == "choice":
+		game.extra.choose(game, int(id.substr(4)))
+		screen = "play"
+		_check_round()
+	elif id.begins_with("group"):
+		group = int(id.right(1))
 	match id:
-		"play", "restart":
+		"party_setup":
+			screen = id
+		"play", "restart", "start_party":
 			start_best = profile.best_for(mode)
 			start_earned = profile.data.earned
 			profile.start()
@@ -94,6 +113,7 @@ func _action(id):
 			game.hit.connect(_hit)
 			game.banner.connect(_banner)
 			game.skill.connect(_skill)
+			social.begin(self)
 			particles.clear()
 			notes.clear()
 			ripples.clear()
@@ -103,15 +123,22 @@ func _action(id):
 			screen = "play"
 		"pause":
 			profile.record(game)
+			sanctuary.checkpoint(self)
 			screen = "paused"
 		"resume":
-			screen = "play"
+			screen = "choice" if game.choosing else "play"
+		"share":
+			social.share(self)
+		"replay":
+			screen = "replay"
+		"results":
+			screen = "over"
 		"home":
 			game = null
 			screen = "home"
 		"finish":
 			_finish()
-		"options", "blades", "themes", "journal", "modes":
+		"options", "blades", "themes", "journal", "modes", "sanctuary":
 			preview = profile.data.blade
 			backdrop = profile.data.theme
 			if id == "journal":
@@ -150,6 +177,8 @@ func _action(id):
 			)
 			audio.set_levels(profile.data.music, profile.data.sfx)
 			profile.save()
+	if previous_screen != screen or screen == "themes":
+		cinema.transition(self)
 	audio.play("ui")
 	audio.buzz("ui")
 	queue_redraw()
@@ -188,34 +217,78 @@ func _input(event):
 			if screen == "play":
 				game.begin_swipe()
 				trail = [[point, 0.0]]
+			elif screen == "home":
+				menu_stroke.clear()
+				trail = [[point, 0.0]]
 		elif not event.pressed and index == finger:
 			if buttons.has(pressed) and buttons[pressed].has_point(point):
 				_action(pressed)
 			elif screen == "play" and pressed == "":
 				_drag(point)
 				game.end_swipe()
+				_check_round()
+			elif screen == "home" and pressed == "":
+				_menu_swipe(point)
 			finger = -1
 			pressed = ""
 	elif index == finger and pressed == "" and screen == "play":
 		_drag(point)
+	elif index == finger and pressed == "" and screen == "home":
+		_menu_swipe(point)
+
+
+func _menu_swipe(point):
+	if cursor.distance_squared_to(point) < 1:
+		return
+	var targets := mascots()
+	for kind in targets:
+		var info = targets[kind]
+		var nearest := Geometry2D.get_closest_point_to_segment(info[0], cursor, point)
+		if not menu_stroke.has(kind) and nearest.distance_to(info[0]) < info[1] * 0.37:
+			menu_hits[kind] = clock
+			menu_stroke[kind] = true
+			audio.play("honk" if kind == "goose" else "quack")
+			audio.play("slice")
+			audio.buzz("slice")
+	cursor = point
+	trail.append([point, 0.0])
 
 
 func _drag(point):
 	if point.distance_squared_to(cursor) < 1:
 		return
-	game.swipe(cursor, point)
+	var center := Vector2(180, 320)
+	game.swipe(center + (cursor - center) / camera_scale, center + (point - center) / camera_scale)
 	if trail.is_empty():
 		trail.append([cursor, 0.0])
 	trail.append([point, 0.0])
 	cursor = point
+	_check_round()
+
+
+func _check_round():
+	if screen != "play":
+		return
 	if game.finished:
 		_finish()
+	elif game.choosing:
+		_cancel()
+		screen = "choice"
+		buttons.clear()
 
 
 func _finish():
 	_cancel()
 	record = game.score > start_best
 	profile.record(game)
+	sanctuary.checkpoint(self)
+	social.finish(self)
+	if mode in game.CUSTOM:
+		epitaph = notice
+	elif mode in game.TIMED or mode == "zen":
+		epitaph = "%d DUCKS   %d GEESE" % [game.ducks, game.geese]
+	else:
+		epitaph = cinema.death()
 	reward = profile.data.earned - start_earned - game.score
 	screen = "ending"
 	ending = 0.72
@@ -223,6 +296,7 @@ func _finish():
 
 
 func _skill(message: String, pos: Vector2):
+	sanctuary.check_guests(self)
 	_note(message, Vector2(clampf(pos.x, 100, 260), clampf(pos.y + 42, 185, 595)), SKY, 1.9)
 	if "MISS" in message:
 		audio.play("honk")
@@ -244,6 +318,8 @@ func _note(message, point, color, size):
 
 
 func _hit(kind, pos, points, destroyed):
+	sanctuary.check_guests(self)
+	cinema.hit(self, kind, pos, points, destroyed)
 	profile.discover(kind)
 	var danger: bool = game.is_hazard(kind)
 	var power: bool = kind in POWERS
@@ -254,7 +330,7 @@ func _hit(kind, pos, points, destroyed):
 		color = CORAL
 		shake = 0.28
 		audio.play("boom" if kind == "bomb" else "honk")
-		_note("-5 SEC" if mode == "attack" else "-1 LIFE", center, CORAL, 2.7)
+		_note("-5 SEC" if mode in game.TIMED else "-1 LIFE", center, CORAL, 2.7)
 	elif power:
 		audio.buzz("power")
 		color = MINT
@@ -269,7 +345,7 @@ func _hit(kind, pos, points, destroyed):
 		pulse = 0.18
 		audio.play("slice")
 		audio.play("golden" if points >= 500 else ("honk" if mode == "revenge" else "quack"))
-		if mode == "attack" and kind == "golden":
+		if mode in game.TIMED and kind == "golden":
 			_note("+3 SEC", Vector2(236, 84), MINT, 2)
 		_note("+" + str(points), center - Vector2(0, 34), GOLD, 3 if points >= 100 else 2.4)
 		if game.combo in [2, 3, 5, 8] or (game.combo >= 10 and game.combo % 5 == 0):
@@ -310,13 +386,19 @@ func _hit(kind, pos, points, destroyed):
 
 func _process(dt):
 	clock += dt
+	cinema.update(self, dt)
+	for p in trail:
+		p[1] += dt
+	while not trail.is_empty() and trail.front()[1] > 0.14:
+		trail.pop_front()
 	if screen == "play":
 		audio.react(game.combo, game.fever_left > 0 or game.specials.disco_left > 0, mode == "zen")
 	else:
 		audio.react(0, false, false)
 	if screen in ["play", "ending"]:
 		if screen == "play":
-			game.step(dt if mode == "attack" else minf(dt, 0.1))
+			game.step(dt if mode in game.TIMED else minf(dt, 0.1))
+			social.update(self, dt)
 			for obj in game.objects:
 				if not obj.has("seen") and Rect2(0, 0, 360, 640).has_point(obj.pos):
 					obj.seen = true
@@ -331,20 +413,15 @@ func _process(dt):
 				):
 					obj.sunk = true
 					_splash(obj.pos.x)
-			if game.finished:
-				_finish()
+			_check_round()
 		else:
 			ending -= dt
 			if ending <= 0:
-				screen = "over"
+				screen = "social" if mode == "party" else "over"
 				audio.play("over")
 		notice_time -= dt
 		shake = maxf(0, shake - dt)
 		pulse = maxf(0, pulse - dt)
-		for p in trail:
-			p[1] += dt
-		while not trail.is_empty() and trail.front()[1] > 0.14:
-			trail.pop_front()
 		for list in [particles, notes, ripples]:
 			for i in range(list.size() - 1, -1, -1):
 				var p = list[i]
@@ -379,6 +456,7 @@ func _draw():
 	buttons.clear()
 	var theme: int = backdrop if screen == "themes" else profile.data.theme
 	draw_texture_rect(art[THEMES[theme]], bounds, false)
+	cinema.background(self)
 	for i in 16:
 		var x := fposmod(i * 77.2 + clock * 4, 360)
 		var y := fposmod(83 * i - clock * 10, 640)
@@ -398,6 +476,20 @@ func _draw():
 				pixel(x, y, 2, 2, light)
 	if screen == "home":
 		home()
+		_trail()
+	elif screen == "sanctuary":
+		sanctuary.gallery(self)
+	elif screen == "party_setup":
+		social.setup(self)
+	elif screen == "social":
+		social.results(self)
+	elif screen == "choice":
+		game.extra.prompt(self)
+	elif screen == "replay":
+		draw_rect(bounds, Color("0c122ace"))
+		label("BEST SWIPE", 180, 49, 3.6, GOLD)
+		game.tricks.replay(self, Rect2(36, 83, 288, 460))
+		button("results", "BACK", 180, 585, 205)
 	elif screen == "modes":
 		mode_picker()
 	elif screen == "themes":
@@ -409,14 +501,20 @@ func _draw():
 		_arena()
 		if screen == "play":
 			hud()
+			for plugin in game.plugins:
+				if plugin.has_method("overlay"):
+					plugin.overlay(self)
+			social.overlay(self)
 		if shake > 0:
 			draw_rect(bounds, Color(CORAL, shake))
 	if screen in ["paused", "over", "blades", "options"]:
 		menu()
+	cinema.overlay(self)
 
 
 func _arena():
 	var offset := Vector2(sin(clock * 152), cos(clock * 134)) * shake * 14
+	camera_scale = cinema.zoom(self) if screen == "play" else 1.0
 	if game.fever_left > 0 or game.specials.disco_left > 0:
 		for i in 6:
 			var hue := Color.from_hsv(fposmod(clock * 0.38 + i / 6.0, 1), 0.8, 1, 0.15)
@@ -434,8 +532,8 @@ func _arena():
 		)
 	draw_set_transform(Vector2.ZERO)
 	for obj in game.objects:
-		var pos: Vector2 = obj.pos + offset
-		var r: float = obj.radius
+		var pos: Vector2 = Vector2(180, 320).lerp(obj.pos, camera_scale) + offset
+		var r: float = obj.radius * camera_scale
 		if game.is_hazard(obj.kind):
 			draw_circle(pos, r + 3, Color(CORAL, 0.45 + 0.25 * sin(clock * 17)), false, 2)
 		var flash: bool = obj.kind == "bomb" and sin(clock * 24) > 0.35
@@ -477,16 +575,22 @@ func _arena():
 	if notice_time > 0:
 		box(14, 119, 332, 31, INK)
 		label(notice, 180, 134, 2, GOLD, 312)
-	elif game.elapsed < 3 or (mode != "zen" and game.elapsed >= 8 and game.elapsed < 11):
+	elif (
+		mode not in game.CUSTOM
+		and (game.elapsed < 3 or (mode != "zen" and game.elapsed >= 8 and game.elapsed < 11))
+	):
 		box(28, 118, 304, 32, INK)
 		label(
 			(
-				{
-					"classic": "SWIPE THROUGH DUCKS!",
-					"attack": "GOLD +3S. RED -5S.",
-					"zen": "NO LIVES. NO WORRIES.",
-					"revenge": "SLICE GEESE. SAVE DUCKS!"
-				}[mode]
+				(
+					{
+						"classic": "SWIPE THROUGH DUCKS!",
+						"attack": "GOLD +3S. RED -5S.",
+						"zen": "NO LIVES. NO WORRIES.",
+						"revenge": "SLICE GEESE. SAVE DUCKS!"
+					}
+					. get(mode, MODES[mode][1])
+				)
 				if game.elapsed < 3
 				else "AVOID RED RINGS!"
 			),
@@ -496,7 +600,13 @@ func _arena():
 			WHITE,
 			290
 		)
+	_trail()
+
+
+func _trail():
 	var line := PackedVector2Array()
 	for p in trail:
 		line.append(p[0])
 	blade(line, profile.data.blade)
+	if line.size() > 1:
+		sanctuary.blade_fx(self, line)

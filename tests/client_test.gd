@@ -28,6 +28,7 @@ func run():
 	DirAccess.remove_absolute(SAVE)
 	app = load("res://main.tscn").instantiate()
 	app.profile = Profile.new(SAVE)
+	app.social = preload("res://scripts/social.gd").new("user://client_test_ghost.cfg")
 	root.add_child(app)
 	app.set_process(false)
 	app._action("play")
@@ -120,6 +121,37 @@ func run():
 	check(app.game.score > 0 and app.game.lives == 3, "Revenge rewards slicing geese")
 	app._action("pause")
 	check(Profile.new(SAVE).best_for("revenge") == app.game.score, "Save revenge separately")
+	app._action("home")
+	app._action("modes")
+	app._action("rogue")
+	app.game.step(6.0)
+	app._process(0.01)
+	check(app.screen == "choice", "Draft pauses the round")
+	app._action("pick0")
+	check(app.screen == "play" and app.game.extra.levels.size() == 1, "Resume with chosen upgrade")
+	app._action("pause")
+	app._action("home")
+	app._action("party")
+	app._action("soc_2")
+	for player in 2:
+		if player:
+			app._action("soc_next")
+		check(app.mode == "party" and app.game.time_left == 30, "Fresh player turn")
+		app.game.time_left = 0.04
+		app._process(0.08)
+		app._process(1)
+		check(
+			app.screen == "social" and app.social.scores.size() == player + 1,
+			"Record each turn once"
+		)
+	app._action("home")
+	app._action("journal")
+	app._action("daily")
+	check(app.screen == "journal", "Daily missions remain separate from Daily Showdown")
+	app._back()
+	app._action("daily")
+	check(app.game.mode == "daily" and app.game.time_left == 60, "Daily Showdown starts from modes")
+	DirAccess.remove_absolute("user://client_test_ghost.cfg")
 	DirAccess.remove_absolute(SAVE)
 	app.queue_free()
 	await create_timer(0.3).timeout

@@ -10,6 +10,14 @@ On desktop, hold the left mouse button and drag.
 
 | Mode | Rules |
 | --- | --- |
+| Rogueduck | Draft one of three stackable upgrades every five waves. Upgrades reset each run. |
+| Duckpocalypse | Slice tightly packed flocks to set off chain reactions. |
+| Boss Rush | Beat CEO Goose, the Goosefather and the Quacken before they escape. |
+| Duck or Dare | Clear a timed board, then bank the pot or double it and risk losing it on the next board. |
+| Echo Pond | Every five seconds your swipes replay on the next flock. Blue rings preview ducks and red rings preview bombs. |
+| Three Swipes | Clear each of six puzzle boards in at most three strokes without touching a bomb. |
+| Daily Showdown | Compete on a date-seeded course and share a scorecard. |
+| Party Mode | Pass one device between two to four players for matched 30-second turns. |
 | Classic | Start with three lives. Avoid red rings. Missed ducks break your combo but cost no lives. |
 | Quack Attack | Race a 60-second clock. Golden ducks add three seconds; hazards subtract five. |
 | Zen Pond | Play without hazards or a time limit. Pause and choose **End Session** to see your results. |
@@ -19,6 +27,15 @@ Aim for the center of a target for a perfect cut. A close pass by a hazard earns
 a near-miss bonus if you finish the swipe without hitting it. Every 20 consecutive
 targets triggers ten seconds of triple-score Fever. Enemies with health bars
 take multiple separate swipes.
+
+In longer arcade runs, try circular, zigzag and backhand swipes. Pair a perfect
+cut with a near miss to Thread the Needle. If the last-chance ring appears,
+slice its target within two seconds. Use **Replay** on the results screen to
+review your best cut or **Share** to send a PNG through Android's share sheet.
+Ghost runs and the ghost toggle are stored separately in `user://social.cfg`.
+
+Visit **Sanctuary** to decorate your pond, meet secret visitors and view blade
+mastery challenges. Equip the matching blade before attempting its challenge.
 
 Open **Journal** for daily missions, achievements and the Duckopedia. Lifetime
 points unlock cosmetics automatically. Scores, discoveries, equipment and

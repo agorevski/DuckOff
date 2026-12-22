@@ -24,6 +24,14 @@ const SCENES = [
 ]
 const PRICES = [0, 1000, 3500, 8000, 16000, 30000]
 const MODES = {
+	"rogue": ["ROGUEDUCK", "DRAFT AN UPGRADE EVERY 5 WAVES.", "wizard", GOLD],
+	"chaos": ["DUCKPOCALYPSE", "TRIGGER MASSIVE CHAIN REACTIONS.", "pinata", CORAL],
+	"rush": ["BOSS RUSH", "DEFEAT BOSSES BEFORE THEY ESCAPE.", "quacken", MINT],
+	"dare": ["DUCK OR DARE", "BANK YOUR SCORE OR RISK DOUBLE.", "crypto", SKY],
+	"echo": ["ECHO POND", "YOUR LAST SWIPES PLAY AGAIN.", "ufo", GOLD],
+	"puzzle": ["THREE SWIPES", "CLEAR THE FLOCK IN THREE CUTS.", "influencer", CORAL],
+	"daily": ["DAILY SHOWDOWN", "ONE SEEDED CHALLENGE PER DAY.", "ceo", MINT],
+	"party": ["PARTY MODE", "PASS AND PLAY FOR 2 TO 4.", "disco", SKY],
 	"classic": ["CLASSIC", "3 LIVES. AVOID GEESE AND BOMBS.", "duck", GOLD],
 	"attack": ["QUACK ATTACK", "60S. GOLD +3S. HAZARDS -5S.", "golden", CORAL],
 	"zen": ["ZEN POND", "NO DANGER. PLAY AS LONG AS YOU LIKE.", "baby", MINT],
@@ -32,6 +40,12 @@ const MODES = {
 const POWERS := {"magnet": "MAGNET", "repel": "REPEL", "slow": "SLOW", "double": "2X"}
 const Profile = preload("res://scripts/profile.gd")
 var mode := "classic"
+var group := 0
+var epitaph := ""
+var menu_hits := {}
+var sanctuary = preload("res://scripts/sanctuary.gd").new()
+var social = preload("res://scripts/social.gd").new()
+var cinema = preload("res://scripts/cinema.gd").new()
 var tab := "daily"
 var page := 0
 var entries := []
@@ -167,9 +181,31 @@ func home():
 		Vector2(234, 238)
 	]:
 		star(p.x, p.y, 5 + sin(clock * 4 + p.x) * 2, GOLD if p.x < 180 else WHITE)
-	sprite("goose", Vector2(265, 306 - bob * 6), 106, 0.22, true)
-	sprite("chad", Vector2(88, 314 + bob * 6), 98, -0.22)
-	sprite("duck", Vector2(174, 288 + sin(clock * 3) * 5), 146, -0.09 + bob * 0.06)
+	var targets := mascots()
+	for kind in targets:
+		var data = targets[kind]
+		var age: float = clock - menu_hits.get(kind, -2.0)
+		if age < 0.48:
+			var tex: Texture2D = art[kind]
+			for side in [-1, 1]:
+				var w: float = data[1] * 0.5
+				draw_set_transform(
+					data[0] + Vector2(side * age * 120, age * (680 * age - 210)), side * age * 4
+				)
+				draw_texture_rect_region(
+					tex,
+					Rect2(-w if side < 0 else 0, -w, w, w * 2),
+					Rect2(
+						0 if side < 0 else tex.get_width() / 2.0,
+						0,
+						tex.get_width() / 2.0,
+						tex.get_height()
+					),
+					Color(WHITE, 1 - age * 2)
+				)
+			draw_set_transform(Vector2.ZERO)
+		else:
+			sprite(kind, data[0], data[1] * minf(1, (age - 0.48) * 5), data[2], kind == "goose")
 	box(104, 364, 152, 28, INK)
 	label(str(profile.data.earned) + " PTS", 180, 378, 2, GOLD, 137)
 	button("modes", "PLAY", 180, 436, 266, 56, GOLD)
@@ -177,14 +213,33 @@ func home():
 	button("themes", "PONDS", 250, 503, 126, 39)
 	button("journal", "JOURNAL", 110, 557, 126, 39, MINT)
 	button("options", "SETTINGS", 250, 557, 126, 39)
-	label("QUESTION YOUR LIFE CHOICES.", 180, 606, 1.65, SKY, 300)
+	button("sanctuary", sanctuary.caption(profile), 180, 609, 266, 36, SKY)
+
+
+func mascots() -> Dictionary:
+	var bob := sin(clock * 2.6)
+	return {
+		"goose": [Vector2(265, 306 - bob * 6), 106, 0.22],
+		"chad": [Vector2(88, 314 + bob * 6), 98, -0.22],
+		"duck": [Vector2(174, 288 + sin(clock * 3) * 5), 146, -0.09 + bob * 0.06]
+	}
 
 
 func mode_picker():
 	draw_rect(Rect2(-500, -500, 1360, 1640), Color("0b102770"))
-	label("CHOOSE MODE", 180, 63, 4.3, GOLD)
-	var y := 139
-	for id in MODES:
+	label("CHOOSE MODE", 180, 39, 3.8, GOLD)
+	for i in 3:
+		button(
+			"group" + str(i),
+			["ARCADE", "EXTRAS", "ORIGINAL"][i],
+			66 + i * 114,
+			91,
+			103,
+			37,
+			MINT if group == i else PANEL
+		)
+	var y := 175
+	for id in MODES.keys().slice(group * 4, group * 4 + 4):
 		var info = MODES[id]
 		var accent: Color = info[3]
 		buttons[id] = Rect2(21, y - 45, 318, 92)
@@ -195,8 +250,8 @@ func mode_picker():
 		label(info[0], 213, y - 21, 2.6, accent, 212)
 		label(info[1], 213, y + 3, 1.5, WHITE, 217)
 		label("BEST  " + str(profile.best_for(id)), 213, y + 24, 1.65, GOLD, 210)
-		y += 108
-	button("back", "BACK", 180, 578, 199)
+		y += 104
+	button("back", "BACK", 180, 584, 199)
 
 
 func journal():
@@ -287,7 +342,7 @@ func hud():
 	box(10, 10, 139, 49, INK)
 	label(str(game.score), 79, 34, 3.6 + pulse * 6, GOLD, 125)
 	box(177, 12, 119, 42, INK)
-	if mode == "attack":
+	if mode in game.TIMED:
 		label(
 			"%02d S" % ceili(game.time_left),
 			236,
@@ -330,8 +385,13 @@ func menu():
 	var title: String = {
 		"paused": "PAUSED", "over": "GAME OVER", "blades": "BLADES", "options": "SETTINGS"
 	}[screen]
-	if screen == "over" and mode in ["zen", "attack"]:
-		title = "TIME UP!" if mode == "attack" else "ZEN REPORT"
+	if screen == "over":
+		if mode in game.TIMED:
+			title = "TIME UP!"
+		elif mode == "zen":
+			title = "ZEN REPORT"
+		elif mode in game.CUSTOM and game.extra.won:
+			title = "VICTORY!"
 	label(title, 180, 148, 4.8, GOLD, 267)
 	match screen:
 		"paused":
@@ -339,7 +399,10 @@ func menu():
 			label("20 COMBO STARTS TRIPLE FEVER", 180, 230, 1.65, GOLD, 276)
 			label("CUT THE CENTER FOR PERFECTS", 180, 255, 1.6, SKY, 270)
 			button("resume", "RESUME", 180, 312, 242, 52, GOLD)
-			button("restart", "RESTART", 180, 380, 242)
+			if mode == "party":
+				button("finish", "END TURN", 180, 380, 242)
+			else:
+				button("restart", "RESTART", 180, 380, 242)
 			button("options", "SETTINGS", 180, 439, 242)
 			button(
 				"finish" if mode == "zen" else "home",
@@ -379,8 +442,12 @@ func menu():
 				MINT,
 				270
 			)
-			button("restart", "RETRY", 180, 422, 242, 54, GOLD)
-			button("home", "HOME", 180, 495, 242)
+			label(epitaph, 180, 382, 1.55, WHITE, 276)
+			button("restart", "RETRY", 112, 437, 124, 44, GOLD)
+			button("home", "HOME", 248, 437, 124)
+			if game.tricks.has_replay:
+				button("replay", "REPLAY", 112, 501, 124, 42, SKY)
+			button("share", "SHARE", 248 if game.tricks.has_replay else 180, 501, 124, 42, MINT)
 		"options":
 			for i in 2:
 				var key = ["music", "sfx"][i]

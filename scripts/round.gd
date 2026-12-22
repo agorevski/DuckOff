@@ -6,14 +6,35 @@ signal skill(message: String, pos: Vector2)
 
 const Director := preload("res://scripts/director.gd")
 const Specials := preload("res://scripts/specials.gd")
+const TIMED = ["attack", "daily", "party"]
+const CUSTOM = ["rush", "dare", "puzzle", "echo"]
 const DUCK_POINTS := {
-	"duck": 10, "chad": 50, "baby": 100, "golden": 500, "disco": 80, "bread": 60, "robot": 90
+	"influencer": 70,
+	"crypto": 100,
+	"wizard": 150,
+	"pinata": 300,
+	"ufo": 120,
+	"duck": 10,
+	"chad": 50,
+	"baby": 100,
+	"golden": 500,
+	"disco": 80,
+	"bread": 60,
+	"robot": 90
 }
-const GEESE := ["goose", "angry", "karen", "armored", "boss", "quacken", "ceo"]
-const GOOSE_POINTS := {"goose": 10, "angry": 50, "karen": 100}
+const GEESE := ["goose", "angry", "karen", "armored", "boss", "quacken", "ceo", "grandma", "gym"]
+const GOOSE_POINTS := {"goose": 10, "angry": 50, "karen": 100, "grandma": 70, "gym": 80}
 const BOSSES := {"boss": "THE GOOSEFATHER", "quacken": "THE QUACKEN", "ceo": "CEO GOOSE"}
 const HEALTH := {"armored": 3, "boss": 8, "quacken": 10, "ceo": 6}
 const RADII := {
+	"influencer": 24,
+	"crypto": 23,
+	"grandma": 29,
+	"gym": 30,
+	"wizard": 25,
+	"pinata": 29,
+	"ufo": 28,
+	"slipper": 15,
 	"duck": 23,
 	"chad": 24,
 	"baby": 17,
@@ -38,10 +59,20 @@ const COMPLAINTS := [
 ]
 
 var mode: String
+var extra
+var birds = preload("res://scripts/birds.gd").new()
+var tricks = preload("res://scripts/tricks.gd").new()
+var plugins := []
+var automatic := false
+var choosing: bool:
+	get:
+		return extra != null and extra.choosing
 var time_left := 0.0
 var finished: bool:
 	get:
-		if mode == "attack":
+		if extra != null and extra.done:
+			return true
+		if mode in TIMED:
 			return time_left <= 0.0
 		return mode != "zen" and lives <= 0
 var fever_left := 0.0
@@ -62,6 +93,9 @@ var specials := Specials.new()
 var _swiping := false
 var _near: Array[Dictionary] = []
 var _stroke := 0
+var _next_stroke := 0
+var _pattern := 0
+var _wave_state := 0
 var _blade := Vector2.ZERO
 var _blade_age := 2.0
 var _boss: Dictionary = {}
@@ -70,16 +104,25 @@ var _boss: Dictionary = {}
 func _init(round_mode: String = "classic") -> void:
 	mode = round_mode
 	director.mode = mode
-	if mode in ["attack", "zen"]:
+	if mode in ["rogue", "chaos"]:
+		extra = preload("res://scripts/rogue.gd").new()
+	elif mode in CUSTOM:
+		extra = preload("res://scripts/challenge.gd").new()
+	if extra:
+		plugins.append(extra)
+	if mode in ["classic", "attack", "rogue", "chaos"]:
+		plugins.append(birds)
+	plugins.append(tricks)
+	if mode in TIMED or mode == "zen":
 		lives = 0
-	if mode == "attack":
-		time_left = 60.0
+	if mode in TIMED:
+		time_left = 30.0 if mode == "party" else 60.0
 
 
 func is_hazard(kind: String) -> bool:
 	if mode == "revenge":
 		return kind in DUCK_POINTS or kind == "bomb"
-	return kind in GOOSE_POINTS or kind == "bomb"
+	return kind in GOOSE_POINTS or kind in ["bomb", "slipper"]
 
 
 func is_target(kind: String) -> bool:
@@ -87,12 +130,15 @@ func is_target(kind: String) -> bool:
 
 
 func begin_swipe() -> void:
-	_stroke += 1
+	_next_stroke += 1
+	_stroke = _next_stroke
 	_swiping = true
 	_near.clear()
 
 
 func end_swipe() -> void:
+	if not _swiping:
+		return
 	_swiping = false
 	# A later segment of this swipe may have sliced the hazard after all.
 	for obj in _near:
@@ -103,6 +149,29 @@ func end_swipe() -> void:
 			score += bonus
 			skill.emit("NEAR MISS +%d" % bonus, obj.pos)
 	_near.clear()
+	if not automatic:
+		for plugin in plugins:
+			if plugin.has_method("released"):
+				plugin.released(self)
+
+
+func auto_swipe(points: PackedVector2Array) -> void:
+	if automatic or finished or points.size() < 2:
+		return
+	# An echo can intersect a live drag. Keep its contact history independent.
+	var held := _swiping
+	var previous := _stroke
+	var grazes := _near
+	_near = []
+	automatic = true
+	begin_swipe()
+	for i in range(1, points.size()):
+		swipe(points[i - 1], points[i])
+	end_swipe()
+	_swiping = held
+	_stroke = previous
+	_near = grazes
+	automatic = false
 
 
 func swipe(a: Vector2, b: Vector2) -> void:
@@ -110,12 +179,16 @@ func swipe(a: Vector2, b: Vector2) -> void:
 		return
 	_blade = b
 	_blade_age = 0.0
+	if not automatic:
+		for plugin in plugins:
+			if plugin.has_method("segment"):
+				plugin.segment(self, a, b)
 	# Resolve in blade order: a power or fatal hit can change later contacts.
 	var contacts: Array[Dictionary] = []
 	var direction := (b - a).normalized()
 	var length := a.distance_to(b)
 	for obj in objects:
-		if obj.get("stroke", -1) == _stroke:
+		if obj.get("auto_stroke" if automatic else "stroke", -1) == _stroke:
 			continue
 		var offset: Vector2 = obj.pos - a
 		var along := offset.dot(direction)
@@ -140,7 +213,7 @@ func swipe(a: Vector2, b: Vector2) -> void:
 	for contact in contacts:
 		if finished:
 			break
-		if contact.obj in objects:
+		if contact.obj in objects and birds.can_hit(self, contact.obj):
 			_strike(contact.obj, contact.centered)
 
 
@@ -149,7 +222,9 @@ func _multiplier() -> int:
 
 
 func _strike(obj: Dictionary, centered := false) -> void:
-	obj.stroke = _stroke
+	if obj not in objects or finished:
+		return
+	obj["auto_stroke" if automatic else "stroke"] = _stroke
 	obj.hp -= 1
 	var kind: String = obj.kind
 	var points := 0
@@ -184,15 +259,16 @@ func _strike(obj: Dictionary, centered := false) -> void:
 				banner.emit(BOSSES[kind] + " SLEEPS WITH THE FISH.")
 		elif is_hazard(kind):
 			combo = 0
-			if mode == "attack":
+			if mode in TIMED:
 				time_left = maxf(0.0, time_left - 5.0)
 			elif mode != "zen":
 				lives -= 1
 		else:
 			var values := GOOSE_POINTS if mode == "revenge" else DUCK_POINTS
-			points = values[kind] * mini(combo, 5)
-			if kind == "golden" and mode == "attack":
+			points = birds.value(obj, values[kind]) * mini(combo, 5)
+			if kind == "golden" and mode in TIMED:
 				time_left += 3.0
+			obj.perfect = centered
 			if centered:
 				perfects += 1
 				points += 5
@@ -201,13 +277,18 @@ func _strike(obj: Dictionary, centered := false) -> void:
 		score += points
 		specials.on_hit(self, obj)
 	hit.emit(kind, obj.pos, points, obj.hp == 0)
+	for plugin in plugins:
+		if plugin.has_method("struck"):
+			plugin.struck(self, obj, points, obj.hp == 0)
+	if lives == 0 and mode not in TIMED and mode != "zen" and is_hazard(kind):
+		tricks.rescue(self)
 
 
 func step(dt: float) -> void:
 	# Keep ballistic paths and wave timing stable across frame rates.
-	while dt > 0 and not finished:
+	while dt > 0 and not finished and not choosing:
 		var delta := minf(dt, 1.0 / 60.0)
-		if mode == "attack":
+		if mode in TIMED:
 			delta = minf(time_left, delta)
 			time_left -= delta
 			if time_left < 0.000001:
@@ -217,18 +298,39 @@ func step(dt: float) -> void:
 			fever_left = 0.0
 		elapsed += delta
 		_blade_age += delta
-		var world_dt := delta * (0.5 if "slow" in powers else 1.0)
+		var world_dt := delta * (0.5 if "slow" in powers else 1.0) * tricks.speed(self)
 		specials.tick(self, world_dt)
+		for plugin in plugins:
+			if plugin.has_method("tick"):
+				plugin.tick(self, delta)
+		if choosing or finished:
+			break
 		var previous := director.event
-		var wave := director.advance(
-			world_dt, elapsed, score, not _boss.is_empty(), "repel" in powers
+		# Keep competitive flocks independent of random actions by surviving birds.
+		var seeded := mode in ["daily", "party"]
+		if seeded and _wave_state:
+			director.rng.state = _wave_state
+		var wave := (
+			[]
+			if mode in CUSTOM
+			else director.advance(
+				delta if seeded else world_dt,
+				elapsed,
+				0 if seeded else score,
+				not _boss.is_empty(),
+				not seeded and "repel" in powers
+			)
 		)
 		if director.event != previous and director.event != "":
 			banner.emit(director.event)
 		if not wave.is_empty():
 			_launch(wave)
+		if seeded:
+			_wave_state = director.rng.state
 		for index in range(objects.size() - 1, -1, -1):
 			var obj := objects[index]
+			if obj.get("fixed", false):
+				continue
 			_move(obj, world_dt)
 			var left_screen: bool = obj.pos.x < -obj.radius and obj.velocity.x < 0
 			var right_screen: bool = obj.pos.x > 360 + obj.radius and obj.velocity.x > 0
@@ -247,18 +349,23 @@ func step(dt: float) -> void:
 
 
 func _launch(wave: Array) -> void:
-	wave = specials.wave(self, wave)
+	if mode not in CUSTOM:
+		wave = specials.wave(self, wave)
+		for plugin in plugins:
+			if plugin.has_method("wave"):
+				wave = plugin.wave(self, wave)
 	var rng := director.rng
 	var migration := director.event == "THE GREAT MIGRATION"
 	var formation := migration or director.event == "THE DUCKS HAVE UNIONIZED"
+	if formation:
+		_pattern = (_pattern + 1) % 3
+		banner.emit(["BOUNCE!", "FLYING V!", "SPIRAL!"][_pattern])
 	var from_side := migration or (wave.size() == 1 and rng.randf() < 0.22)
 	var reverse := rng.randf() < 0.5
 	var height := rng.randf_range(355, 535)
 	for i in wave.size():
 		var kind: String = wave[i]
 		if mode == "zen" and (kind in GEESE or kind == "bomb"):
-			continue
-		if kind in GEESE and "repel" in powers:
 			continue
 		if kind in BOSSES:
 			_boss = _spawn(kind, Vector2(180, 691), Vector2(0, -360), 0.0)
@@ -288,11 +395,22 @@ func _launch(wave: Array) -> void:
 			drift *= -1
 		# Scale velocity and gravity together to preserve reachable apex heights.
 		var velocity := Vector2(drift, -sqrt(2.0 * rise * gravity)) * speed
-		_spawn(kind, pos, velocity, gravity * speed * speed)
+		var target := _spawn(kind, pos, velocity, gravity * speed * speed)
+		if kind in GEESE and "repel" in powers:
+			objects.pop_back()
+			continue
+		if formation:
+			match _pattern:
+				0:
+					target.bounce = true
+				1:
+					target.pos.y += absf(i - (wave.size() - 1) * 0.5) * 46
+				2:
+					target.orbit = i * TAU / wave.size()
 
 
 func _spawn(kind: String, pos: Vector2, velocity: Vector2, gravity: float) -> Dictionary:
-	var hp: int = HEALTH.get(kind, 1)
+	var hp: int = 3 if kind == "pinata" else HEALTH.get(kind, 1)
 	var obj := {
 		"kind": kind,
 		"pos": pos,
@@ -336,6 +454,12 @@ func _move(obj: Dictionary, dt: float) -> void:
 		return
 	obj.pos += obj.velocity * dt + Vector2.DOWN * (0.5 * obj.gravity * dt * dt)
 	obj.velocity.y += obj.gravity * dt
+	if obj.has("orbit"):
+		var phase: float = obj.orbit + obj.age * 6
+		obj.pos += (Vector2.from_angle(phase) - Vector2.from_angle(phase - dt * 6)) * 37
+	if obj.get("bounce", false) and obj.velocity.y > 0 and obj.pos.y >= 530:
+		obj.bounce = false
+		obj.velocity.y *= -0.67
 	if "magnet" in powers and is_target(obj.kind):
 		obj.pos.x = move_toward(obj.pos.x, 180.0, dt * 270)
 	if obj.kind in GEESE or obj.kind in Director.POWER_TIME:
